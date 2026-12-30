@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import json
 import os
 import re
@@ -245,10 +246,12 @@ class DatabricksSqlOperator(SQLExecuteQueryOperator):
                 data[name].append(row_dict[name])
 
         schema_fields = []
+        string_fields = []
         for name in field_names:
             sample_val = next(
                 (data[name][i] for i in range(len(data[name])) if data[name][i] is not None), None
             )
+            avro_type: list[Any]
             if sample_val is None:
                 avro_type = ["null", "string"]
             elif isinstance(sample_val, bool):
@@ -257,8 +260,13 @@ class DatabricksSqlOperator(SQLExecuteQueryOperator):
                 avro_type = ["null", "long"]
             elif isinstance(sample_val, float):
                 avro_type = ["null", "double"]
+            elif isinstance(sample_val, datetime.datetime):
+                avro_type = ["null", {"type": "long", "logicalType": "timestamp-micros"}]
+            elif isinstance(sample_val, datetime.date):
+                avro_type = ["null", {"type": "int", "logicalType": "date"}]
             else:
                 avro_type = ["null", "string"]
+                string_fields.append(name)
             schema_fields.append({"name": name, "type": avro_type})
 
         avro_schema = {
@@ -268,6 +276,11 @@ class DatabricksSqlOperator(SQLExecuteQueryOperator):
         }
 
         records = [row._asdict() for row in rows]
+        # Values without a native Avro mapping (e.g. Decimal) are declared as string, so write them as str.
+        for record in records:
+            for name in string_fields:
+                if record[name] is not None:
+                    record[name] = str(record[name])
         with open(file_path, "wb") as f:
             writer(f, avro_schema, records)
 

@@ -376,6 +376,45 @@ def test_exec_write_avro_file_with_fastavro(tmp_path):
         assert records[1] == {"id": 2, "value": "value2"}
 
 
+def test_exec_write_avro_file_with_temporal_and_decimal_columns(tmp_path):
+    """TIMESTAMP and DATE use Avro logical types; values with no Avro mapping, like DECIMAL, are strings."""
+    pytest.importorskip("fastavro")
+    import datetime
+    from decimal import Decimal
+
+    typed_row = namedtuple("Row", ["id", "created_at", "day", "amount"])  # type: ignore[name-match]
+    created_at = datetime.datetime(2026, 1, 2, 3, 4, 5, 123456)
+    with patch("airflow.providers.databricks.operators.databricks_sql.DatabricksSqlHook") as db_mock_class:
+        path = tmp_path / "testfile.avro"
+        op = DatabricksSqlOperator(
+            task_id=TASK_ID,
+            sql="select * from dummy",
+            output_path=os.fspath(path),
+            output_format="avro",
+            return_last=True,
+            do_xcom_push=True,
+            split_statements=False,
+        )
+        db_mock = db_mock_class.return_value
+        db_mock.run.return_value = [
+            typed_row(1, created_at, datetime.date(2026, 1, 2), Decimal("12.50")),
+            typed_row(2, None, None, None),
+        ]
+        db_mock.descriptions = [[("id",), ("created_at",), ("day",), ("amount",)]]
+
+        op.execute(None)
+
+        from fastavro import reader
+
+        with open(path, "rb") as f:
+            records = list(reader(f))
+        assert len(records) == 2
+        assert records[0]["created_at"].replace(tzinfo=None) == created_at
+        assert records[0]["day"] == datetime.date(2026, 1, 2)
+        assert records[0]["amount"] == "12.50"
+        assert records[1] == {"id": 2, "created_at": None, "day": None, "amount": None}
+
+
 def test_exec_write_gcs_output(tmp_path):
     """Test writing output to GCS."""
     with (
