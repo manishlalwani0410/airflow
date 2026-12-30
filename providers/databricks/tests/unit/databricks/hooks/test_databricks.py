@@ -1371,6 +1371,28 @@ class TestDatabricksHook:
         assert pipeline_id is None
 
     @mock.patch("airflow.providers.databricks.hooks.databricks_base.requests")
+    def test_get_pipeline_id_by_name_ignores_like_wildcard_matches(self, mock_requests):
+        """``_`` is a LIKE wildcard, so the API can return ``orders-v1`` for ``orders_v1``."""
+        mock_requests.codes.ok = 200
+        mock_requests.get.return_value.json.return_value = {
+            "statuses": [{"pipeline_id": "other-id", "name": "orders-v1"}]
+        }
+
+        assert self.hook.find_pipeline_id_by_name("orders_v1") is None
+
+    @mock.patch("airflow.providers.databricks.hooks.databricks_base.requests")
+    def test_get_pipeline_id_by_name_picks_exact_match_among_like_matches(self, mock_requests):
+        mock_requests.codes.ok = 200
+        mock_requests.get.return_value.json.return_value = {
+            "statuses": [
+                {"pipeline_id": "other-id", "name": "orders-v1"},
+                {"pipeline_id": "exact-id", "name": "orders_v1"},
+            ]
+        }
+
+        assert self.hook.find_pipeline_id_by_name("orders_v1") == "exact-id"
+
+    @mock.patch("airflow.providers.databricks.hooks.databricks_base.requests")
     def test_list_pipelines_raise_exception_with_duplicates(self, mock_requests):
         mock_requests.codes.ok = 200
         mock_requests.get.return_value.json.return_value = {

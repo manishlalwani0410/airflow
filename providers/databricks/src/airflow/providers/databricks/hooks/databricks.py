@@ -522,7 +522,13 @@ class DatabricksHook(BaseDatabricksHook):
         :param pipeline_name: The name of the pipeline to look up.
         :return: The pipeline_id as a GUID string or None if no pipeline was found.
         """
-        matching_pipelines = self.list_pipelines(pipeline_name=pipeline_name)
+        # The list API filters with ``name LIKE``, where ``_`` and ``%`` are wildcards, so keep exact
+        # matches only. Otherwise ``orders_v1`` could resolve to a pipeline named ``orders-v1``.
+        matching_pipelines = [
+            pipeline
+            for pipeline in self.list_pipelines(pipeline_name=pipeline_name)
+            if pipeline.get("name") == pipeline_name
+        ]
 
         if len(matching_pipelines) > 1:
             raise AirflowException(
